@@ -1,0 +1,6 @@
+{
+  "name": "ALTRATEX VOICE",
+  "description": "Sistem Kritik, Saran, Pelaporan Internal, Investigasi, dan Analisis AI Altratex Group",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
