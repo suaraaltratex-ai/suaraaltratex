@@ -60,7 +60,8 @@ export const ExportReportsModal: React.FC<ExportReportsModalProps> = ({
   const [dateTo, setDateTo] = useState(initialFilters?.dateTo || '');
   const [search, setSearch] = useState(initialFilters?.search || '');
 
-  // Manual AI inclusion controls
+  // Manual export scope controls
+  const [includeDetails, setIncludeDetails] = useState(false);
   const [includeAi, setIncludeAi] = useState(false);
   const [preferredProvider, setPreferredProvider] = useState<'AUTO' | 'GEMINI' | 'CLAUDE' | 'OPENAI'>('AUTO');
   const [availableProviders, setAvailableProviders] = useState<
@@ -268,6 +269,7 @@ export const ExportReportsModal: React.FC<ExportReportsModalProps> = ({
 
       const options = {
         includeAi: includeAi && canUseAi,
+        includeDetails,
         aiSummary: includeAi && canUseAi ? manualAiSummary : null,
         filterSummary: buildFilterSummary(),
       };
@@ -278,9 +280,12 @@ export const ExportReportsModal: React.FC<ExportReportsModalProps> = ({
         exportReportsToPdf(res.rows, scopeLabel, options);
       }
 
+      const extras: string[] = [];
+      if (options.includeDetails) extras.push('Rincian Lengkap');
+      if (options.includeAi) extras.push('Analisa AI');
       setNotice(
         `${res.rows.length} laporan masuk berhasil diekspor ke ${format}${
-          options.includeAi ? ' (dengan Analisa AI)' : ''
+          extras.length > 0 ? ` (dengan ${extras.join(' & ')})` : ''
         }.`
       );
     } catch (err) {
@@ -514,6 +519,24 @@ export const ExportReportsModal: React.FC<ExportReportsModalProps> = ({
               />
             </div>
           </div>
+
+          {/* Optional Full Per-Ticket Details */}
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
+            <input
+              type="checkbox"
+              checked={includeDetails}
+              onChange={(e) => setIncludeDetails(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300"
+            />
+            <div>
+              <span className="font-semibold text-slate-900">
+                Sertakan Rincian Lengkap Per Tiket (halaman / sheet selanjutnya)
+              </span>
+              <p className="mt-0.5 text-[11px] text-slate-600">
+                Jika dicentang, PDF menambahkan rincian investigasi, tindakan korektif, tenggat SLA, lampiran, dan analisa AI per tiket pada halaman kertas berikutnya (serta sheet &ldquo;Rincian Lengkap&rdquo; di Excel). Jika tidak dicentang, ekspor hanya menampilkan tabel rekap laporan agar ringkas.
+              </p>
+            </div>
+          </label>
 
           {/* Manual AI Analysis Inclusion Box */}
           {canUseAi && (

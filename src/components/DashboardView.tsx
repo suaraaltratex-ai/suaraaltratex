@@ -130,6 +130,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [includeDetailsInQuickExport, setIncludeDetailsInQuickExport] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
 
   const fetchDashboard = useCallback(async () => {
@@ -236,7 +237,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (filters.urgency) filterParts.push(`Urgensi ${filters.urgency}`);
       if (filters.recipientType) filterParts.push(`Penerima ${filters.recipientType}`);
 
-      const options = { filterSummary: filterParts.join(' · ') };
+      const options = {
+        includeDetails: includeDetailsInQuickExport,
+        filterSummary: filterParts.join(' · '),
+      };
 
       if (format === 'EXCEL') {
         exportReportsToExcel(res.rows, scopeLabel, options);
@@ -317,6 +321,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
           {canExport && (
             <>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0">
+                <input
+                  type="checkbox"
+                  checked={includeDetailsInQuickExport}
+                  onChange={(e) => setIncludeDetailsInQuickExport(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300"
+                />
+                <span>Termasuk Rincian</span>
+              </label>
               <button
                 type="button"
                 onClick={() => setShowExportModal(true)}
