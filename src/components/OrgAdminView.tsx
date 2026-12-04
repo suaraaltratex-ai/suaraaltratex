@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Building2, Users, Shield, FileDown, RefreshCw, Pencil, Eye, EyeOff, Search, X } from 'lucide-react';
+import { Building2, Users, Shield, FileDown, RefreshCw, Pencil, Eye, EyeOff, Search, X, AlertTriangle, Trash2 } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
 import {
   REPORT_CATEGORIES,
@@ -166,6 +166,11 @@ export const OrgAdminView: React.FC<OrgAdminViewProps> = ({
   const [retentionDays, setRetentionDays] = useState(730);
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [telegramEnabled, setTelegramEnabled] = useState(false);
+
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetIncludeUsers, setResetIncludeUsers] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -553,6 +558,53 @@ export const OrgAdminView: React.FC<OrgAdminViewProps> = ({
       setNotice('Snapshot backup basis data berhasil diunduh.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mengunduh backup.');
+    }
+  };
+
+  const handleResetTrialData = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    if (resetConfirmText.trim().toUpperCase() !== 'RESET DATA') {
+      setError('Ketik persis "RESET DATA" pada kolom konfirmasi.');
+      return;
+    }
+    if (!resetPassword) {
+      setError('Masukkan kata sandi Superadmin Anda untuk melanjutkan.');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        deleted: {
+          reports: number;
+          messages: number;
+          attachments: number;
+          aiResults: number;
+          aiLogs: number;
+          usersDeleted: number;
+        };
+      }>('/api/admin/reset-trial-data', {
+        method: 'POST',
+        body: JSON.stringify({
+          confirmText: resetConfirmText.trim().toUpperCase(),
+          password: resetPassword,
+          includeNonSuperadminUsers: resetIncludeUsers,
+        }),
+      });
+      setResetConfirmText('');
+      setResetPassword('');
+      setResetIncludeUsers(false);
+      setNotice(
+        `Reset data selesai: ${res.deleted.reports} laporan, ${res.deleted.messages} percakapan, ${res.deleted.attachments} lampiran, ${res.deleted.aiResults} hasil AI, dan ${res.deleted.usersDeleted} akun non-Superadmin telah dihapus.`
+      );
+      onOrgChanged?.();
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mereset data uji coba.');
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -1756,33 +1808,112 @@ export const OrgAdminView: React.FC<OrgAdminViewProps> = ({
 
       {/* BACKUP & SECURITY */}
       {section === 'BACKUP' && (
-        <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-6">
-          <h1 className="font-display text-xl font-bold text-slate-900">Backup & Keamanan Sistem</h1>
-          <p className="text-xs text-slate-600">
-            Ekspor snapshot basis data relasional (tanpa membocorkan kredensial atau hash kata sandi) dan status proteksi akses.
-          </p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-            <div className="rounded-md border border-slate-200 bg-slate-50 p-4">
-              <p className="font-semibold text-slate-900">Autentikasi Superadmin</p>
-              <p className="mt-1 text-emerald-700">Login Langsung (Nama/Email + Password Terenkripsi)</p>
+        <div className="space-y-6">
+          <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-6">
+            <h1 className="font-display text-xl font-bold text-slate-900">Backup & Keamanan Sistem</h1>
+            <p className="text-xs text-slate-600">
+              Ekspor snapshot basis data relasional (tanpa membocorkan kredensial atau hash kata sandi) dan status proteksi akses.
+            </p>
+            <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-4">
+                <p className="font-semibold text-slate-900">Autentikasi Superadmin</p>
+                <p className="mt-1 text-emerald-700">Login Langsung (Nama/Email + Password Terenkripsi)</p>
+              </div>
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-4">
+                <p className="font-semibold text-slate-900">Enkripsi API Key & Escrow</p>
+                <p className="mt-1 text-emerald-700">AES-256-GCM Server-Side</p>
+              </div>
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-4">
+                <p className="font-semibold text-slate-900">Hashing Kredensial</p>
+                <p className="mt-1 text-emerald-700">Scrypt + Per-Record Random Salt</p>
+              </div>
             </div>
-            <div className="rounded-md border border-slate-200 bg-slate-50 p-4">
-              <p className="font-semibold text-slate-900">Enkripsi API Key & Escrow</p>
-              <p className="mt-1 text-emerald-700">AES-256-GCM Server-Side</p>
-            </div>
-            <div className="rounded-md border border-slate-200 bg-slate-50 p-4">
-              <p className="font-semibold text-slate-900">Hashing Kredensial</p>
-              <p className="mt-1 text-emerald-700">Scrypt + Per-Record Random Salt</p>
-            </div>
+            <button
+              type="button"
+              onClick={() => void handleDownloadBackup()}
+              className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800"
+            >
+              <FileDown className="h-4 w-4" />
+              Unduh Backup JSON Basis Data
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleDownloadBackup()}
-            className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800"
-          >
-            <FileDown className="h-4 w-4" />
-            Unduh Backup JSON Basis Data
-          </button>
+
+          {currentUser.roleCode === 'SUPERADMIN' && (
+            <form
+              onSubmit={handleResetTrialData}
+              className="space-y-4 rounded-lg border border-rose-300 bg-rose-50/40 p-6"
+            >
+              <div className="flex items-start gap-3">
+                <div className="rounded-md bg-rose-100 p-2 text-rose-700">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-base font-bold text-rose-950">
+                    Reset Data Trial (Mulai Bersih)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-rose-800">
+                    Menghapus seluruh laporan/tiket, percakapan, file lampiran bukti, investigasi, eskalasi, notifikasi, riwayat & log penggunaan AI, serta audit log uji coba.
+                    Struktur perusahaan, departemen, aturan SLA, tampilan website, API Key AI, dan akun Superadmin <strong>tetap dipertahankan</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 rounded-md border border-rose-200 bg-white px-3 py-2.5 text-xs text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={resetIncludeUsers}
+                  onChange={(e) => setResetIncludeUsers(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-rose-600"
+                />
+                <span>
+                  Ikut hapus semua akun pengguna uji coba selain Superadmin (Owner, Manager, Admin, Karyawan)
+                </span>
+              </label>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-800">
+                    Ketik <code className="rounded bg-rose-100 px-1.5 py-0.5 font-mono font-semibold text-rose-900">RESET DATA</code> untuk konfirmasi
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={resetConfirmText}
+                    onChange={(e) => setResetConfirmText(e.target.value)}
+                    placeholder="RESET DATA"
+                    className="w-full rounded-md border border-rose-300 bg-white px-3 py-2 font-mono text-xs focus:border-rose-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-800">
+                    Kata Sandi Superadmin Anda
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    value={resetPassword}
+                    onChange={(e) => setResetPassword(e.target.value)}
+                    placeholder="Masukkan password login Anda"
+                    className="w-full rounded-md border border-rose-300 bg-white px-3 py-2 text-xs focus:border-rose-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-[11px] text-rose-700">
+                  Tindakan ini permanen dan tidak dapat dibatalkan. Disarankan unduh backup JSON terlebih dahulu jika perlu arsip.
+                </p>
+                <button
+                  type="submit"
+                  disabled={resetBusy}
+                  className="inline-flex items-center gap-2 rounded-md bg-rose-700 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  {resetBusy ? 'Sedang Menghapus Data...' : 'Reset Data Trial Sekarang'}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       )}
 

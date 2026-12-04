@@ -1,12 +1,15 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { DEFAULT_MENU_LABELS, DEFAULT_UI_APPEARANCE, getUiAppearanceFromDb, sanitizeUiAppearance } from '../appearance.ts';
-import { getDb } from '../db.ts';
+import { getDb, UPLOADS_DIR } from '../db.ts';
 import {
   type AuthenticatedRequest,
   recordAuditLog,
   requireAuth,
   requireRole,
   sanitizeText,
+  verifySecret,
 } from '../security.ts';
 import { evaluateSlaAndEscalations } from '../services/slaEngine.ts';
 import { REPORT_CATEGORIES, REPORT_URGENCIES } from '../types.ts';
@@ -344,6 +347,140 @@ router.get('/backup/export', requireAuth, requireRole('SUPERADMIN'), (req: Authe
   });
 
   res.json(snapshot);
+});
+
+// Reset Trial Operational Data (Superadmin Only, requires confirmation phrase + password)
+router.post('/reset-trial-data', requireAuth, requireRole('SUPERADMIN'), (req: AuthenticatedRequest, res) => {
+  const confirmText = sanitizeText(req.body?.confirmText, 40).toUpperCase();
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const includeNonSuperadminUsers = Boolean(req.body?.includeNonSuperadminUsers);
+
+  if (confirmText !== 'RESET DATA') {
+    res.status(400).json({ error: 'Ketik persis "RESET DATA" pada kolom konfirmasi.' });
+    return;
+  }
+
+  if (!password) {
+    res.status(400).json({ error: 'Kata sandi Superadmin wajib diisi untuk konfirmasi.' });
+    return;
+  }
+
+  const db = getDb();
+  const actor = req.authUser!;
+  const userRow = db
+    .prepare('SELECT id, password_hash FROM users WHERE id = ?')
+    .get(actor.id) as { id: number; password_hash: string } | undefined;
+
+  if (!userRow || !verifySecret(password, userRow.password_hash)) {
+    res.status(403).json({ error: 'Kata sandi Superadmin tidak valid.' });
+    return;
+  }
+
+  const attachmentRows = db
+    .prepare('SELECT stored_filename FROM report_attachments')
+    .all() as Array<{ stored_filename: string }>;
+
+  const countTable = (tableName: string): number => {
+    const row = db.prepare(`SELECT COUNT(*) AS cnt FROM ${tableName}`).get() as { cnt: number };
+    return row?.cnt || 0;
+  };
+
+  const deletedCounts = {
+    reports: countTable('reports'),
+    messages: countTable('report_messages'),
+    attachments: attachmentRows.length,
+    aiResults: countTable('ai_analysis_results'),
+    aiLogs: countTable('ai_usage_logs'),
+    usersDeleted: 0,
+  };
+
+  db.exec('BEGIN');
+  try {
+    db.exec(`
+      DELETE FROM anonymous_break_glass_requests;
+      DELETE FROM anonymous_identity_escrow;
+      DELETE FROM report_ratings;
+      DELETE FROM report_status_histories;
+      DELETE FROM corrective_actions;
+      DELETE FROM investigations;
+      DELETE FROM report_messages;
+      DELETE FROM report_attachments;
+      DELETE FROM report_recipients;
+      DELETE FROM report_companies;
+      DELETE FROM escalations;
+      DELETE FROM notifications;
+      DELETE FROM ai_analysis_results;
+      DELETE FROM ai_usage_logs;
+      DELETE FROM reports;
+      DELETE FROM audit_logs;
+    `);
+
+    if (includeNonSuperadminUsers) {
+      db.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role_code != 'SUPERADMIN' AND id != ?)").run(
+        actor.id
+      );
+      const userDel = db
+        .prepare("DELETE FROM users WHERE role_code != 'SUPERADMIN' AND id != ?")
+        .run(actor.id);
+      deletedCounts.usersDeleted = Number(userDel.changes || 0);
+    }
+
+    db.exec(`
+      DELETE FROM sqlite_sequence WHERE name IN (
+        'reports', 'report_companies', 'report_recipients', 'report_attachments',
+        'report_messages', 'investigations', 'corrective_actions',
+        'report_status_histories', 'report_ratings', 'escalations',
+        'notifications', 'ai_analysis_results', 'ai_usage_logs',
+        'audit_logs', 'anonymous_break_glass_requests'
+      );
+    `);
+
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore rollback error
+    }
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal mereset data uji coba.',
+    });
+    return;
+  }
+
+  // Clean up physical attachment files safely inside UPLOADS_DIR
+  const resolvedUploadsDir = path.resolve(UPLOADS_DIR);
+  for (const att of attachmentRows) {
+    const safeName = path.basename(att.stored_filename || '');
+    if (!safeName) continue;
+    const fullPath = path.resolve(resolvedUploadsDir, safeName);
+    if (fullPath.startsWith(resolvedUploadsDir + path.sep) && fs.existsSync(fullPath)) {
+      try {
+        fs.unlinkSync(fullPath);
+      } catch {
+        // ignore file unlink failure
+      }
+    }
+  }
+
+  recordAuditLog({
+    userId: actor.id,
+    userEmail: actor.email,
+    userRole: actor.roleCode,
+    action: 'TRIAL_DATA_RESET',
+    objectType: 'database',
+    metadata: {
+      ...deletedCounts,
+      includeNonSuperadminUsers,
+    },
+    ipAddress: req.ip,
+  });
+
+  res.json({
+    ok: true,
+    deleted: deletedCounts,
+    message: 'Seluruh data uji coba berhasil dihapus.',
+  });
 });
 
 export default router;

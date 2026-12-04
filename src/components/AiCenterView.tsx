@@ -1693,39 +1693,59 @@ export const AiCenterView: React.FC<AiCenterViewProps> = ({ currentUser, compani
                 <p className="text-sm font-semibold text-slate-900">Pertanyaan: {activeResult.raw_question}</p>
               )}
 
-              <div className="rounded-md border border-slate-200 bg-slate-50 p-3.5">
+              <div className="rounded-md border border-slate-200 border-l-4 border-l-slate-800 bg-slate-50 p-3.5">
                 <p className="font-semibold text-slate-900">Ringkasan Eksekutif</p>
                 <p className="mt-1 leading-relaxed text-slate-700">{activeResult.summary}</p>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-md border border-slate-200 p-3">
-                  <p className="font-semibold text-slate-900">1. Fakta dari Laporan</p>
-                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+                <div className="rounded-md border border-blue-200 border-l-4 border-l-blue-600 bg-blue-50/70 p-3">
+                  <p className="flex items-center gap-2 font-semibold text-blue-950">
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-blue-600 text-[11px] font-bold text-white">
+                      1
+                    </span>
+                    Fakta dari Laporan
+                  </p>
+                  <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800 marker:text-blue-600">
                     {(JSON.parse(activeResult.facts_json) as string[]).map((item, i) => (
                       <li key={i}>{item}</li>
                     ))}
                   </ul>
                 </div>
-                <div className="rounded-md border border-slate-200 p-3">
-                  <p className="font-semibold text-slate-900">2. Dugaan / Tuduhan Pelapor (Belum Terbukti)</p>
-                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+                <div className="rounded-md border border-amber-200 border-l-4 border-l-amber-500 bg-amber-50/75 p-3">
+                  <p className="flex items-center gap-2 font-semibold text-amber-950">
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-amber-600 text-[11px] font-bold text-white">
+                      2
+                    </span>
+                    Dugaan / Tuduhan Pelapor (Belum Terbukti)
+                  </p>
+                  <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800 marker:text-amber-600">
                     {(JSON.parse(activeResult.allegations_json) as string[]).map((item, i) => (
                       <li key={i}>{item}</li>
                     ))}
                   </ul>
                 </div>
-                <div className="rounded-md border border-slate-200 p-3">
-                  <p className="font-semibold text-slate-900">3. Pola yang Ditemukan</p>
-                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+                <div className="rounded-md border border-violet-200 border-l-4 border-l-violet-600 bg-violet-50/70 p-3">
+                  <p className="flex items-center gap-2 font-semibold text-violet-950">
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-violet-600 text-[11px] font-bold text-white">
+                      3
+                    </span>
+                    Pola yang Ditemukan
+                  </p>
+                  <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800 marker:text-violet-600">
                     {(JSON.parse(activeResult.patterns_json) as string[]).map((item, i) => (
                       <li key={i}>{item}</li>
                     ))}
                   </ul>
                 </div>
-                <div className="rounded-md border border-slate-200 p-3">
-                  <p className="font-semibold text-slate-900">4. Risiko yang Terindikasi</p>
-                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+                <div className="rounded-md border border-rose-200 border-l-4 border-l-rose-600 bg-rose-50/75 p-3">
+                  <p className="flex items-center gap-2 font-semibold text-rose-950">
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-rose-600 text-[11px] font-bold text-white">
+                      4
+                    </span>
+                    Risiko yang Terindikasi
+                  </p>
+                  <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800 marker:text-rose-600">
                     {(JSON.parse(activeResult.risks_json) as string[]).map((item, i) => (
                       <li key={i}>{item}</li>
                     ))}
@@ -1733,9 +1753,14 @@ export const AiCenterView: React.FC<AiCenterViewProps> = ({ currentUser, compani
                 </div>
               </div>
 
-              <div className="rounded-md border border-slate-200 p-3">
-                <p className="font-semibold text-slate-900">5. Rekomendasi Tindak Lanjut Manajemen</p>
-                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+              <div className="rounded-md border border-emerald-200 border-l-4 border-l-emerald-600 bg-emerald-50/75 p-3">
+                <p className="flex items-center gap-2 font-semibold text-emerald-950">
+                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-emerald-600 text-[11px] font-bold text-white">
+                    5
+                  </span>
+                  Rekomendasi Tindak Lanjut Manajemen
+                </p>
+                <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800 marker:text-emerald-600">
                   {(JSON.parse(activeResult.recommendations_json) as string[]).map((item, i) => (
                     <li key={i}>{item}</li>
                   ))}

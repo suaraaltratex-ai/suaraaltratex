@@ -910,33 +910,110 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
               {/* CHAT TAB */}
               {activeInspectorTab === 'CHAT' && (
                 <div className="space-y-4">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                    <span className="font-medium text-slate-700">Keterangan Warna:</span>
+                    <span className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-sky-900">
+                      Pelapor / Anonim
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2 py-0.5 text-teal-900">
+                      Admin
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-900">
+                      Manager
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-2 py-0.5 text-violet-900">
+                      Owner
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-indigo-900">
+                      Superadmin
+                    </span>
+                    {isStaff && (
+                      <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-900">
+                        Catatan Internal
+                      </span>
+                    )}
+                  </div>
+
                   <div className="max-h-72 space-y-2.5 overflow-y-auto rounded-md border border-slate-200 bg-slate-50 p-3">
                     {detail.messages.length === 0 ? (
                       <p className="py-6 text-center text-xs text-slate-500">
                         Belum ada pesan percakapan pada tiket ini.
                       </p>
                     ) : (
-                      detail.messages.map((m) => (
-                        <div
-                          key={m.id}
-                          className={`rounded-md border p-3 text-xs ${
-                            m.is_internal_note
-                              ? 'border-amber-200 bg-amber-50'
-                              : 'border-slate-200 bg-white'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between text-[11px] text-slate-500">
-                            <span className="font-semibold text-slate-900">
-                              {m.sender_display_name} · {m.sender_role}
-                              {m.is_internal_note ? ' (Catatan Internal Staf)' : ''}
-                            </span>
-                            <span className="font-mono tabular-nums">
-                              {new Date(m.created_at).toLocaleString('id-ID')}
-                            </span>
+                      detail.messages.map((m) => {
+                        const roleUpper = (m.sender_role || '').toUpperCase();
+                        const isReporterMsg =
+                          !m.is_internal_note &&
+                          (roleUpper === 'EMPLOYEE' ||
+                            roleUpper === 'PELAPOR' ||
+                            roleUpper === 'ANONIM' ||
+                            roleUpper.includes('ANON'));
+                        const style = m.is_internal_note
+                          ? {
+                              box: 'border-amber-300 border-l-4 border-l-amber-500 bg-amber-50/90',
+                              badge: 'bg-amber-200/80 text-amber-950',
+                              name: 'text-amber-950',
+                              label: 'Catatan Internal Staf',
+                            }
+                          : isReporterMsg
+                          ? {
+                              box: 'border-sky-200 border-l-4 border-l-sky-500 bg-sky-50/80',
+                              badge: 'bg-sky-200/70 text-sky-950',
+                              name: 'text-sky-950',
+                              label: m.sender_role,
+                            }
+                          : roleUpper === 'OWNER'
+                          ? {
+                              box: 'border-violet-200 border-l-4 border-l-violet-600 bg-violet-50/80',
+                              badge: 'bg-violet-200/70 text-violet-950',
+                              name: 'text-violet-950',
+                              label: 'OWNER',
+                            }
+                          : roleUpper === 'MANAGER'
+                          ? {
+                              box: 'border-emerald-200 border-l-4 border-l-emerald-600 bg-emerald-50/80',
+                              badge: 'bg-emerald-200/70 text-emerald-950',
+                              name: 'text-emerald-950',
+                              label: 'MANAGER',
+                            }
+                          : roleUpper === 'SUPERADMIN'
+                          ? {
+                              box: 'border-indigo-200 border-l-4 border-l-indigo-600 bg-indigo-50/80',
+                              badge: 'bg-indigo-200/70 text-indigo-950',
+                              name: 'text-indigo-950',
+                              label: 'SUPERADMIN',
+                            }
+                          : {
+                              box: 'border-teal-200 border-l-4 border-l-teal-600 bg-teal-50/80',
+                              badge: 'bg-teal-200/70 text-teal-950',
+                              name: 'text-teal-950',
+                              label: m.sender_role || 'ADMIN',
+                            };
+
+                        return (
+                          <div
+                            key={m.id}
+                            className={`rounded-md border p-3 text-xs ${style.box}`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={`font-semibold ${style.name}`}>
+                                  {m.sender_display_name}
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${style.badge}`}
+                                >
+                                  {style.label}
+                                </span>
+                              </div>
+                              <span className="font-mono tabular-nums">
+                                {new Date(m.created_at).toLocaleString('id-ID')}
+                              </span>
+                            </div>
+                            <p className="mt-1.5 whitespace-pre-wrap text-slate-800">{m.message}</p>
                           </div>
-                          <p className="mt-1 whitespace-pre-wrap text-slate-800">{m.message}</p>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
 
@@ -1266,38 +1343,58 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
                         </span>
                         <span>Rekomendasi Kategori: {detail.aiIntake.suggested_category || '-'}</span>
                       </div>
-                      <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
+                      <div className="rounded-md border border-slate-200 border-l-4 border-l-slate-700 bg-slate-50 p-3">
                         <p className="font-semibold text-slate-900">Ringkasan AI</p>
                         <p className="mt-1 text-slate-700">{detail.aiIntake.summary}</p>
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div className="rounded-md border border-slate-200 p-3">
-                          <p className="font-semibold text-slate-900">1. Fakta Laporan</p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+                        <div className="rounded-md border border-blue-200 border-l-4 border-l-blue-600 bg-blue-50/70 p-3">
+                          <p className="flex items-center gap-2 font-semibold text-blue-950">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-blue-600 text-[11px] font-bold text-white">
+                              1
+                            </span>
+                            Fakta Laporan
+                          </p>
+                          <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800 marker:text-blue-600">
                             {(JSON.parse(detail.aiIntake.facts_json) as string[]).map((x, idx) => (
                               <li key={idx}>{x}</li>
                             ))}
                           </ul>
                         </div>
-                        <div className="rounded-md border border-slate-200 p-3">
-                          <p className="font-semibold text-slate-900">2. Dugaan / Klaim Pelapor</p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+                        <div className="rounded-md border border-amber-200 border-l-4 border-l-amber-500 bg-amber-50/75 p-3">
+                          <p className="flex items-center gap-2 font-semibold text-amber-950">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-amber-600 text-[11px] font-bold text-white">
+                              2
+                            </span>
+                            Dugaan / Klaim Pelapor
+                          </p>
+                          <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800 marker:text-amber-600">
                             {(JSON.parse(detail.aiIntake.allegations_json) as string[]).map((x, idx) => (
                               <li key={idx}>{x}</li>
                             ))}
                           </ul>
                         </div>
-                        <div className="rounded-md border border-slate-200 p-3">
-                          <p className="font-semibold text-slate-900">3. Risiko Terindikasi</p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+                        <div className="rounded-md border border-rose-200 border-l-4 border-l-rose-600 bg-rose-50/75 p-3">
+                          <p className="flex items-center gap-2 font-semibold text-rose-950">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-rose-600 text-[11px] font-bold text-white">
+                              3
+                            </span>
+                            Risiko Terindikasi
+                          </p>
+                          <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800 marker:text-rose-600">
                             {(JSON.parse(detail.aiIntake.risks_json) as string[]).map((x, idx) => (
                               <li key={idx}>{x}</li>
                             ))}
                           </ul>
                         </div>
-                        <div className="rounded-md border border-slate-200 p-3">
-                          <p className="font-semibold text-slate-900">4. Rekomendasi Tindak Lanjut</p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+                        <div className="rounded-md border border-emerald-200 border-l-4 border-l-emerald-600 bg-emerald-50/75 p-3">
+                          <p className="flex items-center gap-2 font-semibold text-emerald-950">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-emerald-600 text-[11px] font-bold text-white">
+                              4
+                            </span>
+                            Rekomendasi Tindak Lanjut
+                          </p>
+                          <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800 marker:text-emerald-600">
                             {(JSON.parse(detail.aiIntake.recommendations_json) as string[]).map((x, idx) => (
                               <li key={idx}>{x}</li>
                             ))}
