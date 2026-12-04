@@ -1,8 +1,9 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { getDb } from '../db.ts';
+import { buildRoleReportScope, isOwnerLevelReport, NOT_OWNER_RECIPIENT_SQL } from '../reportAccess.ts';
 import { decryptSensitive, recordAuditLog } from '../security.ts';
 import { createNotification } from './slaEngine.ts';
-import { REPORT_CATEGORIES, REPORT_URGENCIES } from '../types.ts';
+import { REPORT_CATEGORIES, REPORT_URGENCIES, type AuthUser } from '../types.ts';
 
 export type ProviderCode = 'GEMINI' | 'OPENAI' | 'CLAUDE';
 export type ModelTier = 'ECONOMY' | 'STANDARD' | 'DEEP';
@@ -1167,13 +1168,16 @@ export async function analyzeIncomingReportAI1(reportId: number): Promise<void> 
     | undefined;
   if (!report) return;
 
+  const ownerOnly = isOwnerLevelReport(reportId);
   const recentSimilar = db
     .prepare(
       `
-      SELECT ticket_number, title, category, status, created_at
-      FROM reports
-      WHERE id != ? AND target_company_id = (SELECT target_company_id FROM reports WHERE id = ?)
-      ORDER BY created_at DESC LIMIT 12
+      SELECT r2.ticket_number, r2.title, r2.category, r2.status, r2.created_at
+      FROM reports r2
+      WHERE r2.id != ?
+        AND r2.target_company_id = (SELECT target_company_id FROM reports WHERE id = ?)
+        ${ownerOnly ? '' : `AND ${NOT_OWNER_RECIPIENT_SQL('r2')}`}
+      ORDER BY r2.created_at DESC LIMIT 12
     `
     )
     .all(reportId, reportId) as Array<{
@@ -1212,17 +1216,26 @@ Isi field:
 }
 
 export async function runRecurringAnalysisAI2(params: {
+  actor?: AuthUser;
   companyIds?: number[];
   userId?: number | null;
   preferredProvider?: ProviderCode;
 }) {
   const db = getDb();
-  let where = '1=1';
-  const queryParams: Array<number> = [];
+  const conditions: string[] = ['1=1'];
+  const queryParams: Array<string | number> = [];
+
+  if (params.actor) {
+    const scope = buildRoleReportScope(params.actor, 'r');
+    conditions.push(...scope.conditions);
+    queryParams.push(...scope.params);
+  }
+
   if (params.companyIds && params.companyIds.length > 0) {
-    where += ` AND r.target_company_id IN (${params.companyIds.map(() => '?').join(',')})`;
+    conditions.push(`r.target_company_id IN (${params.companyIds.map(() => '?').join(',')})`);
     queryParams.push(...params.companyIds);
   }
+  const where = conditions.join(' AND ');
 
   const reports = db
     .prepare(
@@ -1282,6 +1295,7 @@ Sertakan nomor tiket ATV-... pada referencedTickets.`;
 }
 
 export async function runStrategicOwnerAnalysisAI3(params: {
+  actor?: AuthUser;
   question: string;
   companyIds?: number[];
   dateFrom?: string;
@@ -1292,6 +1306,12 @@ export async function runStrategicOwnerAnalysisAI3(params: {
   const db = getDb();
   const conditions: string[] = ['1=1'];
   const args: Array<string | number> = [];
+
+  if (params.actor) {
+    const scope = buildRoleReportScope(params.actor, 'r');
+    conditions.push(...scope.conditions);
+    args.push(...scope.params);
+  }
 
   if (params.companyIds && params.companyIds.length > 0) {
     conditions.push(`r.target_company_id IN (${params.companyIds.map(() => '?').join(',')})`);

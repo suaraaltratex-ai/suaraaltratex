@@ -464,6 +464,11 @@ export const ReportFormModal: React.FC<ReportFormModalProps> = ({
                   );
                 })}
               </div>
+              {selectedRecipients.some((r) => r.recipientType === 'OWNER') && (
+                <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                  <strong>Privasi Level Owner:</strong> Laporan yang ditujukan ke <strong>Owner</strong> beserta hasil analisa AI-nya hanya dapat dilihat oleh <strong>Owner</strong> dan <strong>Superadmin</strong> (tidak dapat diakses Manager atau Admin Unit).
+                </p>
+              )}
             </div>
 
             <div>

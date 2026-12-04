@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getDb } from '../db.ts';
+import { buildRoleReportScope } from '../reportAccess.ts';
 import { type AuthenticatedRequest, recordAuditLog, requireAuth, requirePermission, sanitizeText } from '../security.ts';
 import { executeAiAnalysis, type ProviderCode } from '../services/aiGateway.ts';
 
@@ -10,41 +11,9 @@ function buildAnalyticsScope(
   overrideFilters?: Record<string, unknown>
 ): { whereSql: string; params: Array<string | number> } {
   const actor = req.authUser!;
-  const db = getDb();
-  const conditions: string[] = ['1=1'];
-  const params: Array<string | number> = [];
-
-  if (actor.roleCode === 'EMPLOYEE') {
-    conditions.push('r.is_anonymous = 0 AND r.reporter_user_id = ?');
-    params.push(actor.id);
-  } else if (actor.roleCode === 'ADMIN') {
-    conditions.push('(r.is_confidential = 0 OR r.assigned_admin_id = ?)');
-    params.push(actor.id);
-    if (actor.companyId) {
-      const comp = db.prepare('SELECT code FROM companies WHERE id = ?').get(actor.companyId) as
-        | { code: string }
-        | undefined;
-      if (comp?.code !== 'MGMT') {
-        conditions.push('(r.target_company_id = ? OR r.assigned_admin_id = ?)');
-        params.push(actor.companyId, actor.id);
-      }
-    }
-  } else if (actor.roleCode === 'MANAGER') {
-    if (actor.companyId && actor.departmentId) {
-      conditions.push(
-        '((r.target_company_id = ? AND (r.department_id IS NULL OR r.department_id = ?)) OR r.assigned_manager_id = ? OR r.assigned_investigator_id = ?)'
-      );
-      params.push(actor.companyId, actor.departmentId, actor.id, actor.id);
-    } else if (actor.companyId) {
-      conditions.push(
-        '(r.target_company_id = ? OR r.assigned_manager_id = ? OR r.assigned_investigator_id = ?)'
-      );
-      params.push(actor.companyId, actor.id, actor.id);
-    } else {
-      conditions.push('(r.assigned_manager_id = ? OR r.assigned_investigator_id = ?)');
-      params.push(actor.id, actor.id);
-    }
-  }
+  const scope = buildRoleReportScope(actor, 'r');
+  const conditions: string[] = ['1=1', ...scope.conditions];
+  const params: Array<string | number> = [...scope.params];
 
   const src = overrideFilters ?? (req.query as Record<string, unknown>);
   const companyIdsRaw = Array.isArray(src.companyIds)

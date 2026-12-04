@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getDb } from '../db.ts';
+import { type AccessibleReportShape, buildRoleReportScope, canActorAccessReport } from '../reportAccess.ts';
 import {
   type AuthenticatedRequest,
   encryptSensitive,
@@ -333,9 +334,14 @@ router.get('/analysis/history', requireAuth, requirePermission('ai.view'), (req:
   `;
   const params: Array<string | number> = [];
 
-  if (actor.roleCode === 'MANAGER' && actor.companyId) {
-    query += " AND a.analysis_type != 'AI3_STRATEGIC' AND (r.target_company_id = ? OR a.report_id IS NULL)";
-    params.push(actor.companyId);
+  if (actor.roleCode !== 'SUPERADMIN' && actor.roleCode !== 'OWNER') {
+    const scope = buildRoleReportScope(actor, 'r');
+    const reportScopeSql = scope.conditions.length > 0 ? scope.conditions.join(' AND ') : '1=1';
+    query += ` AND a.analysis_type != 'AI3_STRATEGIC' AND (
+      (a.report_id IS NOT NULL AND r.id IS NOT NULL AND ${reportScopeSql})
+      OR (a.report_id IS NULL AND a.created_by_user_id = ?)
+    )`;
+    params.push(...scope.params, actor.id);
   }
 
   query += ' ORDER BY a.created_at DESC LIMIT 50';
@@ -351,7 +357,10 @@ router.post('/analysis/intake/:reportId', requireAuth, requirePermission('ai.vie
     .prepare(
       `
       SELECT r.id, r.ticket_number, r.title, r.description, r.category, r.urgency,
-             r.target_company_id, c.name AS target_company_name, d.name AS department_name
+             r.is_anonymous, r.is_confidential, r.reporter_user_id,
+             r.target_company_id, r.department_id,
+             r.assigned_admin_id, r.assigned_manager_id, r.assigned_investigator_id,
+             c.name AS target_company_name, d.name AS department_name
       FROM reports r
       JOIN companies c ON c.id = r.target_company_id
       LEFT JOIN departments d ON d.id = r.department_id
@@ -359,38 +368,38 @@ router.post('/analysis/intake/:reportId', requireAuth, requirePermission('ai.vie
     `
     )
     .get(reportId) as
-    | {
-        id: number;
+    | (AccessibleReportShape & {
         ticket_number: string;
         title: string;
         description: string;
         category: string;
         urgency: string;
-        target_company_id: number;
         target_company_name: string;
         department_name: string | null;
-      }
+      })
     | undefined;
 
   if (!report) {
     res.status(404).json({ error: 'Laporan tidak ditemukan.' });
     return;
   }
-  if (actor.roleCode === 'MANAGER' && actor.companyId && report.target_company_id !== actor.companyId) {
-    res.status(403).json({ error: 'Anda tidak memiliki akses analisis untuk unit perusahaan ini.' });
+  if (!canActorAccessReport(actor, report)) {
+    res.status(403).json({ error: 'Anda tidak memiliki akses analisis untuk laporan ini (khusus level berwenang).' });
     return;
   }
 
+  const scope = buildRoleReportScope(actor, 'r2');
+  const recentConditions = ['r2.id != ?', 'r2.target_company_id = ?', ...scope.conditions];
   const recentSimilar = db
     .prepare(
       `
-      SELECT ticket_number, title, category, status
-      FROM reports
-      WHERE id != ? AND target_company_id = ?
-      ORDER BY created_at DESC LIMIT 8
+      SELECT r2.ticket_number, r2.title, r2.category, r2.status
+      FROM reports r2
+      WHERE ${recentConditions.join(' AND ')}
+      ORDER BY r2.created_at DESC LIMIT 8
     `
     )
-    .all(reportId, report.target_company_id) as Array<{
+    .all(reportId, report.target_company_id, ...scope.params) as Array<{
     ticket_number: string;
     title: string;
     category: string;
@@ -444,7 +453,7 @@ router.post('/analysis/recurring', requireAuth, requirePermission('ai.view'), as
   const preferredProvider: ProviderCode | undefined =
     rawPref === 'GEMINI' || rawPref === 'OPENAI' || rawPref === 'CLAUDE' ? rawPref : undefined;
 
-  const result = await runRecurringAnalysisAI2({ companyIds, userId: actor.id, preferredProvider });
+  const result = await runRecurringAnalysisAI2({ actor, companyIds, userId: actor.id, preferredProvider });
   if (!result.ok) {
     res.status(400).json({ error: result.error });
     return;
@@ -452,36 +461,43 @@ router.post('/analysis/recurring', requireAuth, requirePermission('ai.view'), as
   res.json(result);
 });
 
-router.post('/analysis/strategic', requireAuth, requirePermission('ai.strategic'), async (req: AuthenticatedRequest, res) => {
-  const question = sanitizeText(req.body?.question, 1000);
-  if (question.length < 5) {
-    res.status(400).json({ error: 'Pertanyaan strategis minimal 5 karakter.' });
-    return;
+router.post(
+  '/analysis/strategic',
+  requireAuth,
+  requireRole('SUPERADMIN', 'OWNER'),
+  requirePermission('ai.strategic'),
+  async (req: AuthenticatedRequest, res) => {
+    const question = sanitizeText(req.body?.question, 1000);
+    if (question.length < 5) {
+      res.status(400).json({ error: 'Pertanyaan strategis minimal 5 karakter.' });
+      return;
+    }
+
+    const companyIds = Array.isArray(req.body?.companyIds)
+      ? req.body.companyIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0)
+      : [];
+    const dateFrom = sanitizeText(req.body?.dateFrom, 20) || undefined;
+    const dateTo = sanitizeText(req.body?.dateTo, 20) || undefined;
+    const rawPref = sanitizeText(req.body?.preferredProvider, 20).toUpperCase();
+    const preferredProvider: ProviderCode | undefined =
+      rawPref === 'GEMINI' || rawPref === 'OPENAI' || rawPref === 'CLAUDE' ? rawPref : undefined;
+
+    const result = await runStrategicOwnerAnalysisAI3({
+      actor: req.authUser!,
+      question,
+      companyIds,
+      dateFrom,
+      dateTo,
+      userId: req.authUser!.id,
+      preferredProvider,
+    });
+
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
   }
-
-  const companyIds = Array.isArray(req.body?.companyIds)
-    ? req.body.companyIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0)
-    : [];
-  const dateFrom = sanitizeText(req.body?.dateFrom, 20) || undefined;
-  const dateTo = sanitizeText(req.body?.dateTo, 20) || undefined;
-  const rawPref = sanitizeText(req.body?.preferredProvider, 20).toUpperCase();
-  const preferredProvider: ProviderCode | undefined =
-    rawPref === 'GEMINI' || rawPref === 'OPENAI' || rawPref === 'CLAUDE' ? rawPref : undefined;
-
-  const result = await runStrategicOwnerAnalysisAI3({
-    question,
-    companyIds,
-    dateFrom,
-    dateTo,
-    userId: req.authUser!.id,
-    preferredProvider,
-  });
-
-  if (!result.ok) {
-    res.status(400).json({ error: result.error });
-    return;
-  }
-  res.json(result);
-});
+);
 
 export default router;

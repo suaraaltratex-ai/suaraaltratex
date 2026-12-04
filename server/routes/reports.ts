@@ -16,6 +16,7 @@ import {
   requireRole,
   sanitizeText,
 } from '../security.ts';
+import { buildRoleReportScope, canActorAccessReport, isOwnerLevelReport } from '../reportAccess.ts';
 import { computeSlaDeadlines, createNotification } from '../services/slaEngine.ts';
 import {
   REPORT_CATEGORIES,
@@ -165,38 +166,7 @@ function canUserAccessReport(req: AuthenticatedRequest, report: ReportRow): bool
   }
   const user = req.authUser;
   if (!user) return false;
-
-  if (user.roleCode === 'SUPERADMIN' || user.roleCode === 'OWNER') return true;
-
-  if (user.roleCode === 'EMPLOYEE') {
-    return !report.is_anonymous && report.reporter_user_id === user.id;
-  }
-
-  if (user.roleCode === 'ADMIN') {
-    if (report.is_confidential && report.assigned_admin_id !== user.id) return false;
-    if (user.companyId && report.target_company_id !== user.companyId && report.assigned_admin_id !== user.id) {
-      // Admin without MGMT company scope only sees their company unless in Manajemen
-      const db = getDb();
-      const comp = db.prepare('SELECT code FROM companies WHERE id = ?').get(user.companyId) as
-        | { code: string }
-        | undefined;
-      if (comp?.code !== 'MGMT') return false;
-    }
-    return true;
-  }
-
-  if (user.roleCode === 'MANAGER') {
-    if (report.assigned_manager_id === user.id || report.assigned_investigator_id === user.id) return true;
-    if (user.companyId && report.target_company_id === user.companyId) {
-      if (user.departmentId && report.department_id && report.department_id !== user.departmentId) {
-        return false;
-      }
-      return true;
-    }
-    return false;
-  }
-
-  return false;
+  return canActorAccessReport(user, report);
 }
 
 // Create report (authenticated users only; employee privacy protected via pseudonymous account option)
@@ -463,11 +433,20 @@ router.post(
       'Laporan baru dikirimkan'
     );
 
-    // Non-leaking notifications
-    const notifiedRoles = new Set<string>(['SUPERADMIN', 'ADMIN']);
-    for (const rec of recipients) {
-      if (['OWNER', 'MANAGER', 'ADMIN'].includes(rec.recipientType)) {
-        notifiedRoles.add(rec.recipientType);
+    // Non-leaking notifications: Owner-level reports ONLY notify SUPERADMIN & OWNER
+    const hasOwnerRecipient = recipients.some((r) => r.recipientType === 'OWNER');
+    const notifiedRoles = new Set<string>(['SUPERADMIN']);
+    if (hasOwnerRecipient) {
+      notifiedRoles.add('OWNER');
+    } else {
+      notifiedRoles.add('ADMIN');
+      for (const rec of recipients) {
+        if (['OWNER', 'MANAGER', 'ADMIN'].includes(rec.recipientType)) {
+          notifiedRoles.add(rec.recipientType);
+        }
+      }
+      if (recipients.some((r) => r.recipientType === 'DEPARTMENT')) {
+        notifiedRoles.add('MANAGER');
       }
     }
     for (const roleTarget of notifiedRoles) {
@@ -519,40 +498,9 @@ router.get('/', requireAuth, (req: AuthenticatedRequest, res) => {
   const actor = req.authUser!;
   const db = getDb();
 
-  const conditions: string[] = ['1=1'];
-  const params: Array<string | number> = [];
-
-  if (actor.roleCode === 'EMPLOYEE') {
-    conditions.push('r.is_anonymous = 0 AND r.reporter_user_id = ?');
-    params.push(actor.id);
-  } else if (actor.roleCode === 'ADMIN') {
-    conditions.push('(r.is_confidential = 0 OR r.assigned_admin_id = ?)');
-    params.push(actor.id);
-    if (actor.companyId) {
-      const comp = db.prepare('SELECT code FROM companies WHERE id = ?').get(actor.companyId) as
-        | { code: string }
-        | undefined;
-      if (comp?.code !== 'MGMT') {
-        conditions.push('(r.target_company_id = ? OR r.assigned_admin_id = ?)');
-        params.push(actor.companyId, actor.id);
-      }
-    }
-  } else if (actor.roleCode === 'MANAGER') {
-    if (actor.companyId && actor.departmentId) {
-      conditions.push(
-        '((r.target_company_id = ? AND (r.department_id IS NULL OR r.department_id = ?)) OR r.assigned_manager_id = ? OR r.assigned_investigator_id = ?)'
-      );
-      params.push(actor.companyId, actor.departmentId, actor.id, actor.id);
-    } else if (actor.companyId) {
-      conditions.push(
-        '(r.target_company_id = ? OR r.assigned_manager_id = ? OR r.assigned_investigator_id = ?)'
-      );
-      params.push(actor.companyId, actor.id, actor.id);
-    } else {
-      conditions.push('(r.assigned_manager_id = ? OR r.assigned_investigator_id = ?)');
-      params.push(actor.id, actor.id);
-    }
-  }
+  const scope = buildRoleReportScope(actor, 'r');
+  const conditions: string[] = ['1=1', ...scope.conditions];
+  const params: Array<string | number> = [...scope.params];
 
   // Filters
   const companyIdsRaw = typeof req.query.companyIds === 'string' ? req.query.companyIds : '';
@@ -824,14 +772,27 @@ router.post('/:id/messages', requireAuthOrAnonymousTicket, (req: AuthenticatedRe
 
   if (!isInternalNote) {
     if (isReporter) {
-      createNotification({
-        roleTarget: 'MANAGER',
-        companyId: report.target_company_id,
-        type: 'NEW_MESSAGE',
-        title: `Pesan Baru pada ${report.ticket_number}`,
-        message: 'Pelapor mengirimkan pesan tindak lanjut pada tiket.',
-        reportId: id,
-      });
+      const ownerOnly = isOwnerLevelReport(id);
+      if (ownerOnly) {
+        for (const roleTarget of ['OWNER', 'SUPERADMIN']) {
+          createNotification({
+            roleTarget,
+            type: 'NEW_MESSAGE',
+            title: `Pesan Baru pada ${report.ticket_number}`,
+            message: 'Pelapor mengirimkan pesan tindak lanjut pada tiket level Owner.',
+            reportId: id,
+          });
+        }
+      } else {
+        createNotification({
+          roleTarget: 'MANAGER',
+          companyId: report.target_company_id,
+          type: 'NEW_MESSAGE',
+          title: `Pesan Baru pada ${report.ticket_number}`,
+          message: 'Pelapor mengirimkan pesan tindak lanjut pada tiket.',
+          reportId: id,
+        });
+      }
     } else if (!report.is_anonymous && report.reporter_user_id) {
       createNotification({
         userId: report.reporter_user_id,

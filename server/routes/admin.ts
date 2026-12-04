@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Router } from 'express';
 import { DEFAULT_MENU_LABELS, DEFAULT_UI_APPEARANCE, getUiAppearanceFromDb, sanitizeUiAppearance } from '../appearance.ts';
 import { getDb, UPLOADS_DIR } from '../db.ts';
+import { buildRoleReportScope } from '../reportAccess.ts';
 import {
   type AuthenticatedRequest,
   recordAuditLog,
@@ -78,19 +79,17 @@ router.post('/sla-rules', requireAuth, requireRole('SUPERADMIN'), (req: Authenti
 router.get('/escalations', requireAuth, requireRole('SUPERADMIN', 'OWNER', 'MANAGER'), (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const actor = req.authUser!;
-  let query = `
+  const scope = buildRoleReportScope(actor, 'r');
+  const whereClause = scope.conditions.length > 0 ? `WHERE ${scope.conditions.join(' AND ')}` : '';
+  const query = `
     SELECT e.*, r.ticket_number, r.title, r.urgency, r.status, c.name AS company_name
     FROM escalations e
     JOIN reports r ON r.id = e.report_id
     JOIN companies c ON c.id = r.target_company_id
+    ${whereClause}
+    ORDER BY e.created_at DESC LIMIT 100
   `;
-  const params: Array<number> = [];
-  if (actor.roleCode === 'MANAGER' && actor.companyId) {
-    query += ' WHERE r.target_company_id = ?';
-    params.push(actor.companyId);
-  }
-  query += ' ORDER BY e.created_at DESC LIMIT 100';
-  const escalations = db.prepare(query).all(...params);
+  const escalations = db.prepare(query).all(...scope.params);
   res.json({ escalations });
 });
 
@@ -103,17 +102,24 @@ router.post('/escalations/evaluate', requireAuth, requireRole('SUPERADMIN', 'OWN
 router.get('/notifications', requireAuth, (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const actor = req.authUser!;
+  const scope = buildRoleReportScope(actor, 'r');
+  const scopeClause =
+    scope.conditions.length > 0
+      ? `AND (n.report_id IS NULL OR (r.id IS NOT NULL AND ${scope.conditions.join(' AND ')}))`
+      : '';
   const rows = db
     .prepare(
       `
-      SELECT * FROM notifications
-      WHERE (user_id = ?)
-         OR (user_id IS NULL AND role_target = ? AND (company_id IS NULL OR company_id = ?))
-      ORDER BY created_at DESC
+      SELECT n.*
+      FROM notifications n
+      LEFT JOIN reports r ON r.id = n.report_id
+      WHERE ((n.user_id = ?) OR (n.user_id IS NULL AND n.role_target = ? AND (n.company_id IS NULL OR n.company_id = ?)))
+        ${scopeClause}
+      ORDER BY n.created_at DESC
       LIMIT 40
     `
     )
-    .all(actor.id, actor.roleCode, actor.companyId ?? -1);
+    .all(actor.id, actor.roleCode, actor.companyId ?? -1, ...scope.params);
   res.json({ notifications: rows });
 });
 

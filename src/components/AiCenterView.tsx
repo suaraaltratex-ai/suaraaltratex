@@ -1637,6 +1637,12 @@ export const AiCenterView: React.FC<AiCenterViewProps> = ({ currentUser, compani
         </div>
       )}
 
+      {!canStrategic && (
+        <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700">
+          Cakupan analisis AI Anda terbatas pada laporan <strong>level Manager &amp; unit kerja Anda</strong>. Laporan level <strong>Owner</strong> beserta analisa AI-nya bersifat privat dan hanya dapat diakses oleh Owner &amp; Superadmin.
+        </div>
+      )}
+
       {/* Results Viewer */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white lg:col-span-4">

@@ -1,4 +1,5 @@
 import { getDb } from '../db.ts';
+import { isOwnerLevelReport } from '../reportAccess.ts';
 
 export function createNotification(params: {
   userId?: number | null;
@@ -99,6 +100,7 @@ export function evaluateSlaAndEscalations(): { evaluated: number; escalated: num
   let reminded = 0;
 
   for (const rep of openReports) {
+    const ownerOnly = isOwnerLevelReport(rep.id);
     const rule =
       (db
         .prepare('SELECT * FROM sla_rules WHERE category = ? AND urgency = ? AND is_active = 1')
@@ -133,14 +135,15 @@ export function evaluateSlaAndEscalations(): { evaluated: number; escalated: num
           ? 'Batas waktu tanggapan pertama terlewati tanpa respons unit kerja.'
           : 'Batas waktu penyelesaian laporan terlewati (SLA Overdue).';
 
-        const targetRole = autoEscalateToOwner ? 'OWNER' : 'MANAGER';
+        const targetRole = ownerOnly || autoEscalateToOwner ? 'OWNER' : 'MANAGER';
+        const escalatedFromRole = ownerOnly ? 'OWNER' : 'MANAGER';
 
         db.prepare(
           `
           INSERT INTO escalations (report_id, escalation_level, escalated_from_role, escalated_to_role, reason, triggered_by)
-          VALUES (?, 1, 'MANAGER', ?, ?, 'SLA_ENGINE')
+          VALUES (?, 1, ?, ?, ?, 'SLA_ENGINE')
         `
-        ).run(rep.id, targetRole, reason);
+        ).run(rep.id, escalatedFromRole, targetRole, reason);
 
         createNotification({
           roleTarget: targetRole,
@@ -171,8 +174,8 @@ export function evaluateSlaAndEscalations(): { evaluated: number; escalated: num
           .get(rep.id) as { id: number } | undefined;
         if (!alreadyReminded) {
           createNotification({
-            roleTarget: 'MANAGER',
-            companyId: rep.target_company_id,
+            roleTarget: ownerOnly ? 'OWNER' : 'MANAGER',
+            companyId: ownerOnly ? null : rep.target_company_id,
             type: 'SLA_REMINDER',
             title: `Pengingat Tenggat SLA: ${rep.ticket_number}`,
             message: `Tiket ${rep.ticket_number} mendekati tenggat penyelesaian dalam ${Math.ceil(diffHours)} jam.`,
