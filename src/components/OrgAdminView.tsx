@@ -161,6 +161,9 @@ export const OrgAdminView: React.FC<OrgAdminViewProps> = ({
   const [profileName, setProfileName] = useState(currentUser.name);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showCurrentPass, setShowCurrentPass] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
 
   const [specialRecipientsText, setSpecialRecipientsText] = useState('');
   const [retentionDays, setRetentionDays] = useState(730);
@@ -228,6 +231,15 @@ export const OrgAdminView: React.FC<OrgAdminViewProps> = ({
       setError(err instanceof Error ? err.message : 'Gagal memuat data.');
     }
   }, [section, auditActionFilter, currentUser.roleCode, newDeptCompanyId, newUserCompanyId]);
+
+  useEffect(() => {
+    setError(null);
+    setNotice(null);
+  }, [section]);
+
+  useEffect(() => {
+    setProfileName(currentUser.name);
+  }, [currentUser.name]);
 
   useEffect(() => {
     void loadData();
@@ -612,8 +624,24 @@ export const OrgAdminView: React.FC<OrgAdminViewProps> = ({
     e.preventDefault();
     setError(null);
     setNotice(null);
+
+    if (newPassword || confirmNewPassword) {
+      if (!currentPassword) {
+        setError('Masukkan kata sandi saat ini untuk mengubah kata sandi login.');
+        return;
+      }
+      if (newPassword.length < 8) {
+        setError('Kata sandi baru minimal 8 karakter.');
+        return;
+      }
+      if (newPassword !== confirmNewPassword) {
+        setError('Konfirmasi kata sandi baru tidak sama.');
+        return;
+      }
+    }
+
     try {
-      const res = await apiRequest<{ user: AuthUser }>('/api/auth/profile', {
+      const res = await apiRequest<{ user: AuthUser; passwordUpdated?: boolean }>('/api/auth/profile', {
         method: 'PATCH',
         body: JSON.stringify({
           name: profileName,
@@ -623,7 +651,12 @@ export const OrgAdminView: React.FC<OrgAdminViewProps> = ({
       });
       setCurrentPassword('');
       setNewPassword('');
-      setNotice('Profil akun diperbarui.');
+      setConfirmNewPassword('');
+      setNotice(
+        res.passwordUpdated
+          ? 'Nama profil dan kata sandi login berhasil diperbarui.'
+          : 'Profil akun berhasil diperbarui.'
+      );
       onUserUpdated?.(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memperbarui profil.');
@@ -1919,14 +1952,33 @@ export const OrgAdminView: React.FC<OrgAdminViewProps> = ({
 
       {/* PROFILE */}
       {section === 'PROFILE' && (
-        <form onSubmit={handleSaveProfile} className="max-w-lg space-y-4 rounded-lg border border-slate-200 bg-white p-6">
-          <h1 className="font-display text-xl font-bold text-slate-900">Profil Pengguna</h1>
-          <div className="space-y-1 text-xs text-slate-600">
-            <p>Email: <strong className="font-mono text-slate-900">{currentUser.email}</strong></p>
-            <p>Role: <strong className="text-slate-900">{currentUser.roleCode}</strong></p>
-            <p>Perusahaan: <strong className="text-slate-900">{currentUser.companyName || '-'}</strong></p>
-            <p>Departemen: <strong className="text-slate-900">{currentUser.departmentName || '-'}</strong></p>
+        <form onSubmit={handleSaveProfile} className="max-w-xl space-y-5 rounded-lg border border-slate-200 bg-white p-6">
+          <div>
+            <h1 className="font-display text-xl font-bold text-slate-900">Profil Akun &amp; Kata Sandi Login</h1>
+            <p className="mt-1 text-xs text-slate-500">
+              Kelola nama tampilan akun Anda serta perbarui kata sandi login secara mandiri.
+            </p>
           </div>
+
+          <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600 sm:grid-cols-2">
+            <div>
+              <p className="text-[11px] text-slate-500">Email Login</p>
+              <p className="mt-0.5 font-mono font-semibold text-slate-900">{currentUser.email}</p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">Role Akun</p>
+              <p className="mt-0.5 font-semibold text-slate-900">{currentUser.roleCode}</p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">Perusahaan</p>
+              <p className="mt-0.5 font-semibold text-slate-900">{currentUser.companyName || '-'}</p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">Departemen</p>
+              <p className="mt-0.5 font-semibold text-slate-900">{currentUser.departmentName || '-'}</p>
+            </div>
+          </div>
+
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Nama Lengkap</label>
             <input
@@ -1934,34 +1986,87 @@ export const OrgAdminView: React.FC<OrgAdminViewProps> = ({
               required
               value={profileName}
               onChange={(e) => setProfileName(e.target.value)}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900"
             />
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Kata Sandi Saat Ini (Jika Ubah Sandi)</label>
-            <input
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
-            />
+
+          <div className="space-y-3 border-t border-slate-200 pt-4">
+            <div>
+              <h2 className="text-xs font-semibold text-slate-900">Ubah Kata Sandi Login (Opsional)</h2>
+              <p className="text-[11px] text-slate-500">
+                Kosongkan kolom di bawah jika Anda hanya ingin mengubah nama profil.
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Kata Sandi Saat Ini</label>
+              <div className="relative">
+                <input
+                  type={showCurrentPass ? 'text' : 'password'}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Masukkan kata sandi saat ini"
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 pr-9 text-xs text-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentPass((v) => !v)}
+                  className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700"
+                  aria-label="Lihat kata sandi saat ini"
+                >
+                  {showCurrentPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Kata Sandi Baru (Min. 8 Karakter)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNewPass ? 'text' : 'password'}
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Minimal 8 karakter"
+                    className="w-full rounded-md border border-slate-300 px-3 py-2 pr-9 text-xs text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPass((v) => !v)}
+                    className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700"
+                    aria-label="Lihat kata sandi baru"
+                  >
+                    {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Konfirmasi Kata Sandi Baru
+                </label>
+                <input
+                  type={showNewPass ? 'text' : 'password'}
+                  minLength={8}
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="Ulangi kata sandi baru"
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                />
+              </div>
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Kata Sandi Baru (Min. 8 Karakter)</label>
-            <input
-              type="password"
-              minLength={8}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
-            />
+
+          <div className="flex justify-end border-t border-slate-200 pt-4">
+            <button
+              type="submit"
+              className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              Simpan Perubahan Profil &amp; Sandi
+            </button>
           </div>
-          <button
-            type="submit"
-            className="rounded-md bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800"
-          >
-            Simpan Perubahan Profil
-          </button>
         </form>
       )}
     </div>

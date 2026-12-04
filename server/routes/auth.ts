@@ -390,11 +390,13 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
   const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
 
   const db = getDb();
-  if (name) {
-    db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, user.id);
-  }
+  let passwordUpdated = false;
 
   if (newPassword) {
+    if (!currentPassword) {
+      res.status(400).json({ error: 'Kata sandi saat ini wajib diisi untuk mengubah kata sandi login.' });
+      return;
+    }
     if (newPassword.length < 8) {
       res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
       return;
@@ -407,10 +409,27 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
       return;
     }
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashSecret(newPassword), user.id);
+    passwordUpdated = true;
+  }
+
+  if (name) {
+    db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, user.id);
+  }
+
+  if (name || passwordUpdated) {
+    recordAuditLog({
+      userId: user.id,
+      userEmail: user.email,
+      userRole: user.roleCode,
+      action: passwordUpdated ? 'PASSWORD_CHANGED' : 'PROFILE_UPDATED',
+      objectType: 'users',
+      objectId: user.id,
+      ipAddress: req.ip,
+    });
   }
 
   const updated = loadUserWithPermissions(user.id);
-  res.json({ user: updated });
+  res.json({ user: updated, passwordUpdated });
 });
 
 router.post('/anonymous-ticket', rateLimit('anon-ticket', 15, 60_000), (req, res) => {

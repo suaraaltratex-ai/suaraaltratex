@@ -88,6 +88,7 @@ const ROLE_MENUS: Record<RoleCode, NavItem[]> = {
     { key: 'APPEARANCE', label: 'Tampilan Website', icon: Palette },
     { key: 'SETTINGS', label: 'Pengaturan Sistem', icon: Settings },
     { key: 'BACKUP', label: 'Backup dan Keamanan', icon: DatabaseBackup },
+    { key: 'PROFILE', label: 'Profil', icon: UserCircle },
   ],
   OWNER: [
     { key: 'DASHBOARD', label: 'Dashboard Eksekutif', icon: LayoutDashboard },
@@ -97,6 +98,7 @@ const ROLE_MENUS: Record<RoleCode, NavItem[]> = {
     { key: 'EVAL_MANAGERS', label: 'Evaluasi Manager', icon: Users },
     { key: 'INVESTIGATIONS', label: 'Investigasi & Tindak Lanjut', icon: SearchCheck },
     { key: 'RECAP', label: 'Rekap dan Ekspor', icon: BarChart3 },
+    { key: 'PROFILE', label: 'Profil', icon: UserCircle },
   ],
   MANAGER: [
     { key: 'DASHBOARD', label: 'Dashboard Unit', icon: LayoutDashboard },
@@ -104,6 +106,7 @@ const ROLE_MENUS: Record<RoleCode, NavItem[]> = {
     { key: 'INVESTIGATIONS', label: 'Investigasi', icon: SearchCheck },
     { key: 'AI_ANALYSIS', label: 'Analisis Unit AI', icon: Sparkles },
     { key: 'SLA_EVAL', label: 'Evaluasi SLA', icon: Clock },
+    { key: 'PROFILE', label: 'Profil', icon: UserCircle },
   ],
   ADMIN: [
     { key: 'DASHBOARD', label: 'Dashboard Administrasi', icon: LayoutDashboard },
@@ -111,6 +114,7 @@ const ROLE_MENUS: Record<RoleCode, NavItem[]> = {
     { key: 'REPORTS', label: 'Distribusi Laporan', icon: FileText },
     { key: 'COMPANIES', label: 'Data Master Unit', icon: Building2 },
     { key: 'RECAP', label: 'Rekap Administrasi', icon: BarChart3 },
+    { key: 'PROFILE', label: 'Profil', icon: UserCircle },
   ],
   EMPLOYEE: [
     { key: 'DASHBOARD', label: 'Dashboard', icon: LayoutDashboard },
@@ -323,10 +327,17 @@ export default function App() {
         </nav>
 
         <div className="border-t border-white/10 p-4 text-xs">
-          <p className="truncate font-semibold">{currentUser.name}</p>
-          <p className="mt-0.5 truncate text-[11px] opacity-70">
-            {currentUser.roleCode} · {currentUser.companyName || appearance.groupName}
-          </p>
+          <button
+            type="button"
+            onClick={() => setActiveNav('PROFILE')}
+            className="w-full rounded-md p-1.5 -mx-1.5 text-left transition-colors hover:bg-white/10"
+            title="Buka Profil & Ubah Password"
+          >
+            <p className="truncate font-semibold">{currentUser.name}</p>
+            <p className="mt-0.5 truncate text-[11px] opacity-70">
+              {currentUser.roleCode} · {currentUser.companyName || appearance.groupName}
+            </p>
+          </button>
           <button
             type="button"
             onClick={() => void handleLogout()}
@@ -386,7 +397,20 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className="border-t border-white/10 p-4">
+            <div className="border-t border-white/10 p-4 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveNav('PROFILE');
+                  setMobileMenuOpen(false);
+                }}
+                className="mb-3 w-full rounded-md p-1.5 -mx-1.5 text-left transition-colors hover:bg-white/10"
+              >
+                <p className="truncate font-semibold">{currentUser.name}</p>
+                <p className="mt-0.5 truncate text-[11px] opacity-70">
+                  {currentUser.roleCode} · {currentUser.companyName || appearance.groupName}
+                </p>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleLogout()}
