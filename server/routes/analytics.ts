@@ -328,8 +328,23 @@ router.get('/export', requireAuth, requirePermission('analytics.export'), (req: 
              r.category AS category,
              r.urgency AS urgency,
              r.status AS status,
-             COALESCE(u.name, 'Karyawan') AS reporterDisplay,
+             r.is_anonymous AS isAnonymous,
+             r.is_confidential AS isConfidential,
+             CASE
+               WHEN r.is_anonymous = 1 THEN 'Pelapor Anonim'
+               ELSE COALESCE(u.name, 'Karyawan')
+             END AS reporterDisplay,
+             CASE
+               WHEN r.is_anonymous = 1 THEN 'Dirahasiakan (Anonim)'
+               ELSE COALESCE(rc.name, '-')
+             END AS reporterCompany,
              tc.name AS targetCompany,
+             (
+               SELECT GROUP_CONCAT(c2.name, ', ')
+               FROM report_companies rcomp
+               JOIN companies c2 ON c2.id = rcomp.company_id
+               WHERE rcomp.report_id = r.id
+             ) AS involvedCompanies,
              COALESCE(d.name, 'Umum') AS department,
              (
                SELECT GROUP_CONCAT(rr.recipient_label, ', ')
@@ -337,14 +352,36 @@ router.get('/export', requireAuth, requirePermission('analytics.export'), (req: 
                WHERE rr.report_id = r.id
              ) AS recipients,
              CASE WHEN r.is_overdue = 1 THEN 'Terlambat' ELSE 'Dalam SLA' END AS slaStatus,
+             r.sla_resolution_due AS slaResolutionDue,
              CASE WHEN r.is_recurring = 1 THEN 'Berulang' ELSE 'Tunggal' END AS recurrence,
+             r.first_responded_at AS firstRespondedAt,
              r.created_at AS createdAt,
              r.resolved_at AS resolvedAt,
-             r.closed_reason AS closedReason
+             r.closed_reason AS closedReason,
+             inv.status AS investigationStatus,
+             inv.summary AS investigationSummary,
+             inv.findings AS investigationFindings,
+             (
+               SELECT COUNT(*)
+               FROM report_attachments ra
+               WHERE ra.report_id = r.id
+             ) AS attachmentCount,
+             (
+               SELECT GROUP_CONCAT(ra.original_filename, ', ')
+               FROM report_attachments ra
+               WHERE ra.report_id = r.id
+             ) AS attachmentNames,
+             (
+               SELECT COUNT(*)
+               FROM report_messages rm
+               WHERE rm.report_id = r.id
+             ) AS messageCount
       FROM reports r
       JOIN companies tc ON tc.id = r.target_company_id
+      LEFT JOIN companies rc ON rc.id = r.reporter_company_id
       LEFT JOIN departments d ON d.id = r.department_id
       LEFT JOIN users u ON u.id = r.reporter_user_id
+      LEFT JOIN investigations inv ON inv.report_id = r.id
       WHERE ${whereSql}
       ORDER BY r.created_at DESC
     `
@@ -357,27 +394,73 @@ router.get('/export', requireAuth, requirePermission('analytics.export'), (req: 
     category: string;
     urgency: string;
     status: string;
+    isAnonymous: number;
+    isConfidential: number;
     reporterDisplay: string;
+    reporterCompany: string;
     targetCompany: string;
+    involvedCompanies: string | null;
     department: string;
     recipients: string | null;
     slaStatus: string;
+    slaResolutionDue: string | null;
     recurrence: string;
+    firstRespondedAt: string | null;
     createdAt: string;
     resolvedAt: string | null;
     closedReason: string | null;
+    investigationStatus: string | null;
+    investigationSummary: string | null;
+    investigationFindings: string | null;
+    attachmentCount: number;
+    attachmentNames: string | null;
+    messageCount: number;
   }>;
+
+  const correctiveByReportId = new Map<number, string[]>();
+  if (rawRows.length > 0) {
+    const ids = rawRows.map((r) => r.id);
+    const caRows = db
+      .prepare(
+        `
+        SELECT report_id, action_plan, pic_name, target_date, status
+        FROM corrective_actions
+        WHERE report_id IN (${ids.map(() => '?').join(',')})
+        ORDER BY id ASC
+      `
+      )
+      .all(...ids) as Array<{
+      report_id: number;
+      action_plan: string;
+      pic_name: string;
+      target_date: string;
+      status: string;
+    }>;
+    for (const ca of caRows) {
+      const list = correctiveByReportId.get(ca.report_id) || [];
+      list.push(`[${ca.status}] ${ca.action_plan} (PIC: ${ca.pic_name}, Target: ${ca.target_date})`);
+      correctiveByReportId.set(ca.report_id, list);
+    }
+  }
 
   const aiByReportId = new Map<
     number,
-    { summary: string; risksJson: string; recommendationsJson: string; providerCode: string }
+    {
+      summary: string;
+      factsJson: string;
+      allegationsJson: string;
+      risksJson: string;
+      recommendationsJson: string;
+      providerCode: string;
+      modelId: string;
+    }
   >();
   if (includeAi && canViewAi && rawRows.length > 0) {
     const ids = rawRows.map((r) => r.id);
     const aiRows = db
       .prepare(
         `
-        SELECT report_id, summary, risks_json, recommendations_json, provider_code
+        SELECT report_id, summary, facts_json, allegations_json, risks_json, recommendations_json, provider_code, model_id
         FROM ai_analysis_results
         WHERE report_id IN (${ids.map(() => '?').join(',')})
         ORDER BY created_at DESC
@@ -386,40 +469,45 @@ router.get('/export', requireAuth, requirePermission('analytics.export'), (req: 
       .all(...ids) as Array<{
       report_id: number;
       summary: string;
+      facts_json: string;
+      allegations_json: string;
       risks_json: string;
       recommendations_json: string;
       provider_code: string;
+      model_id: string;
     }>;
     for (const row of aiRows) {
       if (!aiByReportId.has(row.report_id)) {
         aiByReportId.set(row.report_id, {
           summary: row.summary,
+          factsJson: row.facts_json,
+          allegationsJson: row.allegations_json,
           risksJson: row.risks_json,
           recommendationsJson: row.recommendations_json,
           providerCode: row.provider_code,
+          modelId: row.model_id,
         });
       }
     }
   }
 
+  const parseJsonList = (raw: string | undefined): string | null => {
+    if (!raw) return null;
+    try {
+      const arr = JSON.parse(raw) as unknown[];
+      if (!Array.isArray(arr) || arr.length === 0) return null;
+      return arr.map((item) => String(item)).join('; ');
+    } catch {
+      return null;
+    }
+  };
+
   const rows = rawRows.map((r) => {
     const ai = aiByReportId.get(r.id);
-    let aiRisk: string | null = null;
-    let aiRecommendation: string | null = null;
-    if (ai) {
-      try {
-        const risks = JSON.parse(ai.risksJson) as string[];
-        aiRisk = risks.join('; ');
-      } catch {
-        aiRisk = null;
-      }
-      try {
-        const recs = JSON.parse(ai.recommendationsJson) as string[];
-        aiRecommendation = recs.join('; ');
-      } catch {
-        aiRecommendation = null;
-      }
-    }
+    const correctiveList = correctiveByReportId.get(r.id) || [];
+    const sifatParts: string[] = [r.isAnonymous ? 'Anonim' : 'Teridentifikasi'];
+    if (r.isConfidential) sifatParts.push('Rahasia');
+
     return {
       ticketNumber: r.ticketNumber,
       title: r.title,
@@ -427,20 +515,33 @@ router.get('/export', requireAuth, requirePermission('analytics.export'), (req: 
       category: r.category,
       urgency: r.urgency,
       status: r.status,
+      confidentiality: sifatParts.join(' · '),
       reporterDisplay: r.reporterDisplay,
-      reporterCompany: '-',
+      reporterCompany: r.reporterCompany,
       targetCompany: r.targetCompany,
+      involvedCompanies: r.involvedCompanies || r.targetCompany,
       department: r.department,
       recipients: r.recipients || '-',
       slaStatus: r.slaStatus,
+      slaResolutionDue: r.slaResolutionDue,
       recurrence: r.recurrence,
+      firstRespondedAt: r.firstRespondedAt,
       createdAt: r.createdAt,
       resolvedAt: r.resolvedAt,
       closedReason: r.closedReason,
+      investigationStatus: r.investigationStatus || null,
+      investigationSummary: r.investigationSummary || null,
+      investigationFindings: r.investigationFindings || null,
+      correctiveActions: correctiveList.length > 0 ? correctiveList.join(' | ') : null,
+      attachmentCount: r.attachmentCount || 0,
+      attachmentNames: r.attachmentNames || null,
+      messageCount: r.messageCount || 0,
       aiSummary: ai?.summary || null,
-      aiRisk,
-      aiRecommendation,
-      aiProvider: ai?.providerCode || null,
+      aiFacts: parseJsonList(ai?.factsJson),
+      aiAllegations: parseJsonList(ai?.allegationsJson),
+      aiRisk: parseJsonList(ai?.risksJson),
+      aiRecommendation: parseJsonList(ai?.recommendationsJson),
+      aiProvider: ai ? `${ai.providerCode}${ai.modelId ? ` (${ai.modelId})` : ''}` : null,
     };
   });
 
@@ -470,7 +571,7 @@ router.post(
     const reports = db
       .prepare(
         `
-        SELECT r.ticket_number, r.title, substr(r.description, 1, 240) AS excerpt,
+        SELECT r.ticket_number, r.title, substr(r.description, 1, 1500) AS excerpt,
                r.category, r.urgency, r.status, r.is_overdue, r.is_recurring,
                tc.name AS company_name, COALESCE(d.name, 'Umum') AS department_name,
                r.created_at

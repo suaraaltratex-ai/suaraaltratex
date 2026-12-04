@@ -186,6 +186,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const handleExport = async (format: 'PDF' | 'EXCEL') => {
     setExporting(true);
+    setError(null);
     try {
       const params = new URLSearchParams();
       if (filters.companyIds.length > 0) params.set('companyIds', filters.companyIds.join(','));
@@ -193,11 +194,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (filters.category) params.set('category', filters.category);
       if (filters.status) params.set('status', filters.status);
       if (filters.urgency) params.set('urgency', filters.urgency);
+      if (filters.recipientType) params.set('recipientType', filters.recipientType);
       if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
       if (filters.dateTo) params.set('dateTo', filters.dateTo);
       params.set('format', format);
 
       const res = await apiRequest<{ rows: ExportRow[] }>(`/api/analytics/export?${params.toString()}`);
+      if (res.rows.length === 0) {
+        setError('Tidak ada laporan masuk yang sesuai dengan filter ekspor saat ini.');
+        return;
+      }
+
       const scopeLabel =
         filters.companyIds.length === 0
           ? 'Seluruh-Unit'
@@ -206,10 +213,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               .map((c) => c.code)
               .join('-');
 
-      if (format === 'EXCEL') {
-        exportReportsToExcel(res.rows, scopeLabel);
+      const filterParts: string[] = [];
+      if (filters.companyIds.length > 0) {
+        filterParts.push(
+          companies
+            .filter((c) => filters.companyIds.includes(c.id))
+            .map((c) => c.name)
+            .join(', ')
+        );
       } else {
-        exportReportsToPdf(res.rows, scopeLabel);
+        filterParts.push('Semua Perusahaan');
+      }
+      if (filters.dateFrom || filters.dateTo) {
+        filterParts.push(`Tgl ${filters.dateFrom || '...'} s/d ${filters.dateTo || '...'}`);
+      }
+      if (filters.departmentId) {
+        const dept = departments.find((d) => String(d.id) === filters.departmentId);
+        if (dept) filterParts.push(`Dept ${dept.name}`);
+      }
+      if (filters.category) filterParts.push(`Kategori ${filters.category}`);
+      if (filters.status) filterParts.push(`Status ${STATUS_LABEL[filters.status] || filters.status}`);
+      if (filters.urgency) filterParts.push(`Urgensi ${filters.urgency}`);
+      if (filters.recipientType) filterParts.push(`Penerima ${filters.recipientType}`);
+
+      const options = { filterSummary: filterParts.join(' · ') };
+
+      if (format === 'EXCEL') {
+        exportReportsToExcel(res.rows, scopeLabel, options);
+      } else {
+        exportReportsToPdf(res.rows, scopeLabel, options);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mengekspor data.');
