@@ -98,13 +98,40 @@ function resolveProviderApiKey(providerCode: ProviderCode): string | null {
 
 function getSafeErrorMessage(err: unknown): string {
   if (!err) return 'Terjadi kesalahan pada koneksi provider AI.';
-  const raw = err instanceof Error ? err.message : String(err);
+  let raw = err instanceof Error ? err.message : String(err);
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: { code?: number; message?: string; status?: string } };
+      if (parsed?.error?.message) {
+        const codePrefix = parsed.error.code ? `[${parsed.error.code}] ` : '';
+        raw = `${codePrefix}${parsed.error.message}`;
+      }
+    } catch {
+      // keep raw message if not valid JSON
+    }
+  }
   // Strip any accidental key patterns
   const sanitized = raw
     .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
     .replace(/sk-ant-[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
     .replace(/sk-[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]');
   return sanitized.slice(0, 320);
+}
+
+function isRetryableProviderError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('503') ||
+    lower.includes('429') ||
+    lower.includes('500') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit')
+  );
 }
 
 function getModelPricing(providerCode: ProviderCode, modelId: string): { inUsd: number; outUsd: number } {
@@ -664,7 +691,23 @@ async function callGeminiStructured(params: {
   const inputTokens = usage?.promptTokenCount ?? Math.ceil(params.prompt.length / 4);
   const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(text.length / 4);
 
-  return { payload: parsed, inputTokens, outputTokens };
+  return {
+    payload: {
+      summary: parsed.summary || '',
+      facts: Array.isArray(parsed.facts) ? parsed.facts : [],
+      allegations: Array.isArray(parsed.allegations) ? parsed.allegations : [],
+      patterns: Array.isArray(parsed.patterns) ? parsed.patterns : [],
+      risks: Array.isArray(parsed.risks) ? parsed.risks : [],
+      recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
+      referencedTickets: Array.isArray(parsed.referencedTickets) ? parsed.referencedTickets : [],
+      suggestedCategory: parsed.suggestedCategory,
+      suggestedUrgency: parsed.suggestedUrgency,
+      suggestedRecipient: parsed.suggestedRecipient,
+      duplicateCandidates: Array.isArray(parsed.duplicateCandidates) ? parsed.duplicateCandidates : [],
+    },
+    inputTokens,
+    outputTokens,
+  };
 }
 
 async function callOpenAiStructured(params: {
@@ -892,18 +935,51 @@ export async function executeAiAnalysis(params: {
 
     const start = Date.now();
     try {
-      let result;
-      try {
+      let result: { payload: StructuredAiPayload; inputTokens: number; outputTokens: number } | undefined;
+      if (providerCode === 'GEMINI') {
+        const candidateModels = Array.from(
+          new Set(
+            [
+              modelId,
+              attempt.row.default_model_standard,
+              attempt.row.default_model_economy,
+              'gemini-3.1-flash-lite',
+              'gemini-2.5-flash',
+            ].filter(Boolean)
+          )
+        );
+        let geminiErr: unknown;
+        for (let idx = 0; idx < candidateModels.length; idx++) {
+          const candidate = candidateModels[idx];
+          try {
+            modelId = candidate;
+            result = await callGeminiStructured({
+              apiKey,
+              modelId: candidate,
+              systemInstruction: STANDARD_AI_SYSTEM_PROMPT,
+              prompt: trimmedPrompt,
+              maxOutputTokens: effectiveMaxOutputTokens,
+            });
+            break;
+          } catch (err) {
+            geminiErr = err;
+            const msg = getSafeErrorMessage(err);
+            const isModelUnavailable =
+              msg.toLowerCase().includes('not found') || msg.toLowerCase().includes('unsupported');
+            if (!isRetryableProviderError(msg) && !isModelUnavailable) {
+              throw err;
+            }
+            if (idx < candidateModels.length - 1) {
+              await new Promise((r) => setTimeout(r, 500));
+            }
+          }
+        }
+        if (!result) {
+          throw geminiErr;
+        }
+      } else {
         result =
-          providerCode === 'GEMINI'
-            ? await callGeminiStructured({
-                apiKey,
-                modelId,
-                systemInstruction: STANDARD_AI_SYSTEM_PROMPT,
-                prompt: trimmedPrompt,
-                maxOutputTokens: effectiveMaxOutputTokens,
-              })
-            : providerCode === 'CLAUDE'
+          providerCode === 'CLAUDE'
             ? await callClaudeStructured({
                 apiKey,
                 modelId,
@@ -918,26 +994,6 @@ export async function executeAiAnalysis(params: {
                 prompt: trimmedPrompt,
                 maxOutputTokens: effectiveMaxOutputTokens,
               });
-      } catch (primaryModelErr) {
-        const msg = getSafeErrorMessage(primaryModelErr);
-        const isQuota = msg.includes('429') || msg.toLowerCase().includes('quota');
-        if (
-          providerCode === 'GEMINI' &&
-          isQuota &&
-          attempt.row.default_model_standard &&
-          modelId !== attempt.row.default_model_standard
-        ) {
-          modelId = attempt.row.default_model_standard;
-          result = await callGeminiStructured({
-            apiKey,
-            modelId,
-            systemInstruction: STANDARD_AI_SYSTEM_PROMPT,
-            prompt: trimmedPrompt,
-            maxOutputTokens: effectiveMaxOutputTokens,
-          });
-        } else {
-          throw primaryModelErr;
-        }
       }
 
       const latencyMs = Date.now() - start;
